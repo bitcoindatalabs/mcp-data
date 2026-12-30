@@ -53,13 +53,17 @@ def validate() -> None:
                 # Ignore git/npm/package scoped strings or URLs like user@host without real TLD? No — fail loudly!
                 errors.append(f"EMAIL LEAK in {rel}: {match}")
 
-        # Verify per-person contributor shards never leak geo or email fields
+        # Verify per-person contributor shards never leak geo, location blobs, or email fields
         if rel.startswith("facts/lookups/contributors/"):
             doc = json.loads(text)
             for item in doc.get("items") or []:
                 bad = FORBIDDEN_PERSON_KEYS.intersection(item.keys())
                 if bad:
                     errors.append(f"FORBIDDEN PERSON KEYS in {rel}: {bad}")
+                    break
+                gh_val = str(item.get("github") or "")
+                if "{" in gh_val or "location" in gh_val.lower():
+                    errors.append(f"NESTED LOCATION/JSON LEAK in {rel} github field: {gh_val[:60]}")
                     break
 
         # Verify LN node shards NEVER expose inferred client versions or non-operator client guesses

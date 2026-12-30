@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections import Counter, defaultdict
 from typing import Any
 from urllib.parse import quote_plus
@@ -19,6 +20,25 @@ from common import (
     shard_letter,
     write_json,
 )
+
+
+def _extract_github_login(raw_gh: Any) -> str | None:
+    """Extract ONLY the plain GitHub username from either a plain string or a JSON profile blob (drops location/bio/email)."""
+    if not raw_gh:
+        return None
+    if isinstance(raw_gh, dict):
+        login = raw_gh.get("login") or raw_gh.get("username")
+        return str(login).strip() if login and "@" not in str(login) else None
+    s = str(raw_gh).strip()
+    if s.startswith("{"):
+        try:
+            obj = json.loads(s)
+            if isinstance(obj, dict):
+                login = obj.get("login") or obj.get("username")
+                return str(login).strip() if login and "@" not in str(login) else None
+        except Exception:
+            return None
+    return s if s and "@" not in s else None
 
 DEV_DATA = GITHUB_ROOT / "orange-dev-data"
 DEV_TRACKER = GITHUB_ROOT / "orange-dev-tracker"
@@ -367,15 +387,25 @@ def build_core(published_at: str) -> tuple[list[dict[str, Any]], dict[str, str],
     }))
 
     knots = scrub_emails_recursive(load_json_file(DEV_DATA / "output/lab/knots_comparison.json"))
+    k_div = knots.get("divergence") or {}
+    k_ov = knots.get("overlap") or {}
     manifest_files.append(write_json("facts/metrics/core_knots_divergence.json", {
         "metric_id": "core_knots_divergence",
         "title": "Bitcoin Core vs. Bitcoin Knots Codebase Comparison",
         "unit": "commits",
         "metadata": knots.get("metadata"),
         "hygiene": knots.get("hygiene"),
-        "divergence": knots.get("divergence"),
-        "overlap": knots.get("overlap"),
-        "trend": (knots.get("trend") or [])[-36:] if isinstance(knots.get("trend"), list) else knots.get("trend"),
+        "divergence": {
+            "commits_core_ahead": k_div.get("commits_core_ahead"),
+            "commits_knots_ahead": k_div.get("commits_knots_ahead"),
+            "diff_shortstat": k_div.get("diff_shortstat"),
+            "top_dirstat": (k_div.get("dirstat") or [])[:12] if isinstance(k_div.get("dirstat"), list) else k_div.get("dirstat"),
+        },
+        "overlap": {
+            k: (len(v) if isinstance(v, list) and len(v) > 15 else v)
+            for k, v in k_ov.items()
+        } if isinstance(k_ov, dict) else k_ov,
+        "trend": (knots.get("trend") or [])[-24:] if isinstance(knots.get("trend"), list) else None,
         "provenance": make_provenance(
             data_through=str((knots.get("metadata") or {}).get("generated_at") or data_through)[:10],
             definition="Commit overlap, hygiene, and divergence metrics comparing Bitcoin Core master vs. Bitcoin Knots.",
@@ -436,7 +466,8 @@ def build_core(published_at: str) -> tuple[list[dict[str, Any]], dict[str, str],
     ).fetchall()
     cid_info: dict[str, dict[str, Any]] = {}
     for uid, dname, gh in reg_rows:
-        cid_info[str(uid)] = {"name": dname or gh or uid, "github": gh}
+        gh_login = _extract_github_login(gh)
+        cid_info[str(uid)] = {"name": dname or gh_login or uid, "github": gh_login}
 
     commit_boards: dict[str, list[dict[str, Any]]] = {}
     for label, where_yr in [
@@ -970,7 +1001,7 @@ def build_core(published_at: str) -> tuple[list[dict[str, Any]], dict[str, str],
         uid, dname, gh, roles, dev_type, status, ac, mc, prs, revs, bips, hscore, lat, th, rep, domains, fa, la, gh_url, delv_url = r
         raw_uid = str(uid)
         safe_uid = f"cid_{hashlib.sha256(raw_uid.encode('utf-8')).hexdigest()[:12]}" if "@" in raw_uid else raw_uid
-        gh_clean = str(gh).strip() if gh and "@" not in str(gh) else None
+        gh_clean = _extract_github_login(gh)
         name_clean = scrub_text(dname or gh_clean or safe_uid, 80)
         if name_clean == "[redacted-email]" or "@" in name_clean:
             name_clean = gh_clean or safe_uid
