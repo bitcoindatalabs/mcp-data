@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ from build_core import build_core
 from build_eco_research import build_eco_research
 from build_lightning import build_lightning
 from build_mining_l2 import build_mining_l2
+from build_parquets import build_parquets
 from common import (
     ATTRIBUTION,
     DEFAULT_BASE_URL,
@@ -163,16 +165,23 @@ def main() -> None:
         for item in sorted(all_files, key=lambda x: x["path"])
     }
     total_bytes = sum(item["bytes"] for item in all_files)
+    parquet_release_tag = os.environ.get("BDL_PARQUET_RELEASE_TAG") or f"data-{published_at[:10]}"
+    tables_map = build_parquets(parquet_release_tag, freshness)
+
     manifest_doc = {
         "schema_version": SCHEMA_VERSION,
         "published_at": published_at,
         "base_url": DEFAULT_BASE_URL,
         "fallback_base_url": RAW_FALLBACK_BASE_URL,
+        "parquet_release_tag": parquet_release_tag,
         "data_through_by_domain": freshness,
         "file_count": len(files_map),
         "total_bytes": total_bytes,
+        "table_count": len(tables_map),
+        "tables_total_bytes": sum(t["bytes"] for t in tables_map.values()),
         "attribution": ATTRIBUTION,
         "files": files_map,
+        "tables": tables_map,
     }
     write_json("manifest.json", manifest_doc)
 

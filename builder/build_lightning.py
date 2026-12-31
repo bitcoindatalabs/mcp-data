@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from pathlib import Path
 from typing import Any
 
 import duckdb
@@ -17,7 +18,7 @@ from common import (
 )
 
 LN_DATA = GITHUB_ROOT / "lightning-data"
-PLEB_LN = GITHUB_ROOT / "plebdashboard-ln"
+LN_LAKE = Path("/home/sorukumar/dev/Lightning/Data/parquet")
 
 
 def build_lightning(published_at: str) -> tuple[list[dict[str, Any]], dict[str, str], dict[str, Any]]:
@@ -25,12 +26,12 @@ def build_lightning(published_at: str) -> tuple[list[dict[str, Any]], dict[str, 
     report_index_entries: dict[str, Any] = {}
     con = duckdb.connect()
 
-    daily_snap = load_json_file(PLEB_LN / "data/daily_snapshot.json")
+    daily_snap = load_json_file(LN_DATA / "data/daily_snapshot.json")
     data_through = str(daily_snap.get("as_of") or daily_snap.get("target_date") or "2026-12-29")[:10]
 
-    node_pq = str(LN_DATA / "data/node_profile.parquet")
-    chan_pq = str(LN_DATA / "data/channel_profile.parquet")
-    rank_pq = str(LN_DATA / "data/node_rank.parquet")
+    node_pq = str(LN_LAKE / "node_profile.parquet")
+    chan_pq = str(LN_LAKE / "channel_profile.parquet")
+    rank_pq = str(LN_LAKE / "node_rank.parquet")
 
     spotlights = load_json_file(LN_DATA / "data/spotlight_nodes.json")
     featured = load_json_file(LN_DATA / "data/featured_node.json")
@@ -79,12 +80,12 @@ def build_lightning(published_at: str) -> tuple[list[dict[str, Any]], dict[str, 
     }))
 
     # ── 2. REPORTS: Weekly & Monthly LN Reports + Weekly Flows Time-Series ──
-    rep_manifest = load_json_file(PLEB_LN / "data/reports/manifest.json")
+    rep_manifest = load_json_file(LN_DATA / "data/reports/manifest.json")
     ln_weekly_index = []
     latest_weekly_doc: dict[str, Any] | None = None
     for entry in rep_manifest.get("weekly") or []:
         wid = str(entry.get("id"))
-        fpath = PLEB_LN / str(entry.get("path"))
+        fpath = LN_DATA / str(entry.get("path"))
         if not fpath.is_file():
             continue
         raw = load_json_file(fpath)
@@ -130,7 +131,7 @@ def build_lightning(published_at: str) -> tuple[list[dict[str, Any]], dict[str, 
     ln_monthly_index = []
     for entry in rep_manifest.get("monthly") or []:
         mid = str(entry.get("id"))
-        fpath = PLEB_LN / str(entry.get("path"))
+        fpath = LN_DATA / str(entry.get("path"))
         if not fpath.is_file():
             continue
         raw = load_json_file(fpath)

@@ -146,6 +146,8 @@ def validate() -> None:
     assert len(cat["out_of_scope"]) >= 5
     assert len(cat["tools"]) == 13
 
+    validate_parquets(manifest, errors)
+
     if errors:
         print("VALIDATION FAILED:")
         for e in errors[:40]:
@@ -153,6 +155,59 @@ def validate() -> None:
         sys.exit(1)
 
     print(f"VALIDATION PASSED: {len(files_map)} shards verified (SHA-256, 0 email leaks, 0 forbidden keys, all golden parity checks PASS).")
+
+
+
+
+def validate_parquets(manifest: dict, errors: list[str]) -> None:
+    import duckdb
+    import pyarrow.parquet as pq
+
+    tables = manifest.get("tables") or {}
+    if len(tables) < 12:
+        errors.append(f"Expected >= 12 Parquet tables in manifest, found {len(tables)}")
+        return
+
+    staging = MCP_DATA_ROOT / "parquets_staging"
+    forbidden_col_fragments = ("email", "geo_", "github_location", "address_1", "address_2", "client_confidence", "client_reason", "is_backed")
+    con = duckdb.connect()
+
+    for tname, meta in tables.items():
+        fp = staging / meta["filename"]
+        if not fp.is_file():
+            errors.append(f"MISSING PARQUET STAGING FILE: {fp}")
+            continue
+        raw_bytes = fp.read_bytes()
+        digest = hashlib.sha256(raw_bytes).hexdigest()
+        if digest != meta["sha256"]:
+            errors.append(f"PARQUET SHA256 MISMATCH: {tname}")
+        if len(raw_bytes) != meta["bytes"]:
+            errors.append(f"PARQUET BYTE SIZE MISMATCH: {tname}")
+
+        pf = pq.read_table(fp)
+        if pf.num_rows != meta["rows"]:
+            errors.append(f"PARQUET ROW COUNT MISMATCH: {tname} ({pf.num_rows} vs {meta['rows']})")
+
+        col_names = [f.name.lower() for f in pf.schema]
+        for col in col_names:
+            for bad in forbidden_col_fragments:
+                if bad in col:
+                    errors.append(f"FORBIDDEN PARQUET COLUMN in {tname}: {col}")
+
+        # Scan all string columns for leaked email addresses!
+        str_cols = [f.name for f in pf.schema if str(f.type) in ("string", "large_string")]
+        for sc in str_cols:
+            res = con.execute(
+                f"SELECT \"{sc}\" FROM read_parquet(?) WHERE \"{sc}\" LIKE '%@%' LIMIT 5",
+                [str(fp)],
+            ).fetchall()
+            for (val,) in res:
+                for m in EMAIL_RE.findall(str(val or "")):
+                    if m.lower() not in ALLOWED_EMAILS:
+                        errors.append(f"PARQUET EMAIL LEAK in {tname}.{sc}: {m}")
+                        break
+
+    print(f"PARQUET PRIVACY & INTEGRITY CHECKS RAN ON {len(tables)} TABLES.")
 
 
 if __name__ == "__main__":

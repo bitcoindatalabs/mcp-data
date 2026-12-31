@@ -132,7 +132,23 @@ def build_eco_research(published_at: str) -> tuple[list[dict[str, Any]], dict[st
     repo_contrib = load_json_file(ECO_DATA / "output/repo_contributor_profiles.json")
     migrations = load_json_file(ECO_DATA / "output/developer_migrations.json")
     monthly_trends_raw = load_json_file(ECO_DATA / "output/monthly_trends.json")
-    eco_devs_doc = load_json_file(ECO_DATA / "output/ecosystem_developers.json")
+    eco_pq = ECO_DATA / "output/ecosystem_developers.parquet"
+    eco_meta_fp = ECO_DATA / "output/ecosystem_developers_meta.json"
+    if eco_pq.is_file():
+        import json as _json
+        import pyarrow.parquet as _pq
+        _rows = _pq.read_table(eco_pq).to_pylist()
+        for _r in _rows:
+            for _jk, _lk in (("layers_active_json", "layers_active"), ("languages_json", "languages"), ("top_repos_json", "top_repos")):
+                if _jk in _r and _lk not in _r:
+                    try:
+                        _r[_lk] = _json.loads(_r[_jk]) if _r[_jk] else []
+                    except Exception:
+                        _r[_lk] = []
+        _meta = load_json_file(eco_meta_fp) if eco_meta_fp.is_file() else {"total_developers": len(_rows)}
+        eco_devs_doc = {"_meta": _meta, "developers": _rows}
+    else:
+        eco_devs_doc = load_json_file(ECO_DATA / "output/ecosystem_developers.json")
 
     eco_through = str((profiles_doc.get("_meta") or {}).get("generated_at") or (eco_devs_doc.get("_meta") or {}).get("generated_at") or "2026-10-24")[:10]
 
