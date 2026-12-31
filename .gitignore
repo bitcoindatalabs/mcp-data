@@ -1,1 +1,3 @@
 parquets_staging/
+__pycache__/
+*.pyc
